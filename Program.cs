@@ -1,5 +1,7 @@
 ﻿using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Processing;
 
 internal static class Program
@@ -14,15 +16,15 @@ internal static class Program
             if (args.Length == 0)
             {
                 throw new InvalidOperationException(
-                    "JPEG画像をこのexeファイルへドラッグ＆ドロップしてください。");
+                    "JPEGまたはPNG画像をこのexeファイルへドラッグ＆ドロップしてください。");
             }
 
             foreach (string inputPath in args)
             {
-                ResizeJpeg(inputPath);
+                ResizeImage(inputPath);
             }
 
-            // 正常終了時は入力待ちをしないため、そのままウィンドウが閉じる。
+            // 正常終了時は入力待ちをせず、そのままウィンドウを閉じる。
             return 0;
         } catch (Exception ex)
         {
@@ -37,7 +39,7 @@ internal static class Program
         }
     }
 
-    private static void ResizeJpeg(string inputPath)
+    private static void ResizeImage(string inputPath)
     {
         if (string.IsNullOrWhiteSpace(inputPath))
         {
@@ -55,16 +57,15 @@ internal static class Program
 
         string extension = Path.GetExtension(fullInputPath);
 
-        if (!extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
-            !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+        if (!IsSupportedExtension(extension))
         {
             throw new NotSupportedException(
-                $"JPEGファイルではありません。\n{fullInputPath}");
+                $"対応していない画像形式です。JPEGまたはPNGを指定してください。\n{fullInputPath}");
         }
 
         using Image image = Image.Load(fullInputPath);
 
-        // スマホ写真などのEXIF回転情報を実際の向きへ反映する。
+        // スマートフォン写真などのEXIF回転情報を実際の向きへ反映する。
         image.Mutate(context => context.AutoOrient());
 
         int originalWidth = image.Width;
@@ -89,21 +90,36 @@ internal static class Program
                 Compand = true
             }));
 
-        string outputPath = CreateOutputPath(fullInputPath);
+        string outputPath = CreateOutputPath(fullInputPath, extension);
+        IImageEncoder encoder = CreateEncoder(extension);
 
-        var encoder = new JpegEncoder
-        {
-            Quality = JpegQuality
-        };
-
-        // FileMode.Createにより、同名の出力ファイルがあれば置き換える。
         using FileStream outputStream = new(
             outputPath,
-            FileMode.Create,
+            FileMode.CreateNew,
             FileAccess.Write,
             FileShare.None);
 
         image.Save(outputStream, encoder);
+    }
+
+    private static bool IsSupportedExtension(string extension)
+    {
+        return extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".png", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IImageEncoder CreateEncoder(string extension)
+    {
+        if (extension.Equals(".png", StringComparison.OrdinalIgnoreCase))
+        {
+            return new PngEncoder();
+        }
+
+        return new JpegEncoder
+        {
+            Quality = JpegQuality
+        };
     }
 
     private static (int Width, int Height) CalculateTargetSize(
@@ -128,7 +144,9 @@ internal static class Program
         return (targetWidth, LongEdgeSize);
     }
 
-    private static string CreateOutputPath(string inputPath)
+    private static string CreateOutputPath(
+        string inputPath,
+        string extension)
     {
         string directory =
             Path.GetDirectoryName(inputPath)
@@ -138,8 +156,22 @@ internal static class Program
         string fileNameWithoutExtension =
             Path.GetFileNameWithoutExtension(inputPath);
 
-        return Path.Combine(
-            directory,
-            $"{fileNameWithoutExtension}_1920.jpg");
+        while (true)
+        {
+            string timestamp =
+                DateTime.Now.ToString("yyyyMMddHHmmssfff");
+
+            string outputPath = Path.Combine(
+                directory,
+                $"{fileNameWithoutExtension}_{timestamp}{extension.ToLowerInvariant()}");
+
+            if (!File.Exists(outputPath))
+            {
+                return outputPath;
+            }
+
+            // 同一ミリ秒に同名ファイルが生成された場合の衝突を避ける。
+            Thread.Sleep(1);
+        }
     }
 }
